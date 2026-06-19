@@ -580,7 +580,7 @@ def check_volatility_alert(cfg, price):
     hi = max(prices)
     lo = min(prices)
     price_range = round(hi - lo, 2)
-    pct = round(((hi - lo) / ((hi + lo) / 2) * 100, 2)
+    pct = round((hi - lo) / ((hi + lo) / 2) * 100, 2)
 
     # 更新缓存，供 dashboard 读取
     _volatility_cache.update({"high": hi, "low": lo, "range": price_range, "pct": pct, "last_update": now})
