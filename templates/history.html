@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>预警历史 - ETH EMA 预警</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="container">
+    <nav class="nav">
+      <span class="nav-logo">📊 ETH EMA 预警</span>
+      <div class="nav-links">
+        <a href="/" class="nav-link">仪表盘</a>
+        <a href="/settings" class="nav-link">设置</a>
+        <a href="/history" class="nav-link active">历史</a>
+      </div>
+      <span class="nav-status" id="mini-status"></span>
+    </nav>
+
+    <div class="card">
+      <div class="section-title">
+        <span>EMA 区间预警记录</span>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <span class="hint" id="total-count">共 0 条</span>
+          <button class="btn-secondary" onclick="loadHistory()">刷新</button>
+          <button class="btn-delete" onclick="clearAll()">清空全部</button>
+        </div>
+      </div>
+      <div id="history-list" style="margin-top:12px;">
+        <div class="range-empty">加载中...</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">
+        <span>交易记录</span>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <span class="hint" id="trade-count">共 0 条</span>
+          <button class="btn-secondary" onclick="loadTradeRecords()">刷新</button>
+        </div>
+      </div>
+      <div id="trade-list" style="margin-top:12px;">
+        <div class="range-empty">暂无交易记录</div>
+      </div>
+    </div>
+
+    <div class="modal" id="modal-trade" style="display:none;">
+      <div class="modal-content">
+        <div class="section-title">记录交易</div>
+        <input type="hidden" id="trade-alert-index" value="-1">
+        <div class="form-row">
+          <label>关联预警</label>
+          <div id="trade-alert-info" style="color:#93c5fd;">点击预警记录的「记录」按钮关联</div>
+        </div>
+        <div class="form-row">
+          <label>开仓价格 (USDT)</label>
+          <input type="number" id="trade-entry-price" placeholder="如 1680.50" step="0.01">
+        </div>
+        <div class="form-row">
+          <label>止盈价格 (USDT)</label>
+          <input type="number" id="trade-tp-price" placeholder="如 1700.00" step="0.01">
+        </div>
+        <div class="form-row">
+          <label>止损价格 (USDT)（可选）</label>
+          <input type="number" id="trade-sl-price" placeholder="如 1660.00" step="0.01">
+        </div>
+        <div class="form-row">
+          <label>仓位大小 (USDT)</label>
+          <input type="number" id="trade-position-size" placeholder="如 1000" step="1">
+        </div>
+        <div class="form-row">
+          <label>备注（可选）</label>
+          <input type="text" id="trade-notes" placeholder="如：手动平仓于 1695">
+        </div>
+        <div class="modal-actions">
+          <button class="btn-secondary" onclick="hideTradeModal()">取消</button>
+          <button class="btn-primary" onclick="submitTradeRecord()">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span>预警记录保存在 alert_history.json，交易记录保存在 trade_records.json</span>
+    </div>
+  </div>
+
+<script>
+function _fmt(num, d) {
+  if (num == null || isNaN(num)) return '--';
+  return Number(num).toLocaleString('zh-CN', { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+function _tfName(tf) {
+  const m = { '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '4h': '4h' };
+  return m[tf] || tf;
+}
+
+let _selectedAlertIndex = -1;
+let _selectedAlertInfo = '';
+
+function loadHistory() {
+  const list = document.getElementById('history-list');
+  list.innerHTML = '<div class="range-empty">加载中...</div>';
+  fetch('/api/history', { cache: 'no-store' })
+    .then(r => r.json())
+    .then(d => {
+      const items = (d.history || []).filter(item => item.type === 'ema');
+      document.getElementById('total-count').textContent = '共 ' + items.length + ' 条';
+      if (items.length === 0) {
+        list.innerHTML = '<div class="range-empty">暂无 EMA 区间预警记录</div>';
+        return;
+      }
+      let html = '';
+      items.forEach((item) => {
+        const tf = item.timeframe || '';
+        const originalIdx = item._idx;
+        const signal = item.signal === '开空' ? '🔴 开空' : '🟢 开多';
+        const arrangement = item.arrangement === 'short_arrangement' ? '空头排列' : '多头排列';
+        html += '<div class="history-item">' +
+          '<div style="flex:1;">' +
+            '<div class="history-title">[' + _tfName(tf) + '] ' + signal + ' $' + _fmt(item.price, 2) + '</div>' +
+            '<div class="history-sub">EMA' + (item.ema_short_period || 180) + ': $' + _fmt(item.ema_short, 2) + ' / EMA' + (item.ema_long_period || 250) + ': $' + _fmt(item.ema_long, 2) + ' · ' + arrangement + '</div>' +
+            '<div class="history-time">' + (item.time || item.time_str || '') + '</div>' +
+          '</div>' +
+          '<div style="display:flex;gap:8px;">' +
+            '<button class="btn-primary" style="font-size:12px;padding:7px 12px;" onclick="openTradeModal(' + originalIdx + ', \'' + _tfName(tf) + '\', ' + item.price + ')">记录</button>' +
+            '<button class="btn-delete" onclick="deleteOne(' + originalIdx + ')">删除</button>' +
+          '</div>' +
+        '</div>';
+      });
+      list.innerHTML = html;
+    })
+    .catch(e => {
+      list.innerHTML = '<div class="range-empty" style="color:#f87171;">加载失败: ' + e + '</div>';
+    });
+}
+
+function openTradeModal(idx, tf, price) {
+  _selectedAlertIndex = idx;
+  _selectedAlertInfo = '[' + tf + '] 预警价格 $' + _fmt(price, 2);
+  document.getElementById('trade-alert-index').value = idx;
+  document.getElementById('trade-alert-info').textContent = _selectedAlertInfo;
+  document.getElementById('trade-entry-price').value = price;
+  document.getElementById('modal-trade').style.display = 'flex';
+}
+
+function hideTradeModal() {
+  document.getElementById('modal-trade').style.display = 'none';
+  _selectedAlertIndex = -1;
+  document.getElementById('trade-alert-index').value = '-1';
+  document.getElementById('trade-alert-info').textContent = '点击预警记录的「记录」按钮关联';
+  document.getElementById('trade-entry-price').value = '';
+  document.getElementById('trade-tp-price').value = '';
+  document.getElementById('trade-sl-price').value = '';
+  document.getElementById('trade-position-size').value = '';
+  document.getElementById('trade-notes').value = '';
+}
+
+function submitTradeRecord() {
+  const alertIndex = parseInt(document.getElementById('trade-alert-index').value);
+  const entryPrice = parseFloat(document.getElementById('trade-entry-price').value);
+  const tpPrice = document.getElementById('trade-tp-price').value ? parseFloat(document.getElementById('trade-tp-price').value) : null;
+  const slPrice = document.getElementById('trade-sl-price').value ? parseFloat(document.getElementById('trade-sl-price').value) : null;
+  const positionSize = parseFloat(document.getElementById('trade-position-size').value);
+  const notes = document.getElementById('trade-notes').value.trim();
+
+  if (alertIndex < 0 || !entryPrice || entryPrice <= 0 || !positionSize || positionSize <= 0) {
+    alert('请填写完整信息（开仓价格和仓位大小为必填）');
+    return;
+  }
+
+  fetch('/api/add_trade_record', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      alert_index: alertIndex,
+      entry_price: entryPrice,
+      take_profit_price: tpPrice,
+      stop_loss_price: slPrice,
+      position_size_usdt: positionSize,
+      notes: notes
+    })
+  }).then(r => r.json()).then(d => {
+    if (d.success) {
+      hideTradeModal();
+      loadTradeRecords();
+      alert('交易记录已保存');
+    } else {
+      alert('保存失败: ' + (d.error || '未知错误'));
+    }
+  }).catch(e => alert('请求失败: ' + e));
+}
+
+function loadTradeRecords() {
+  const list = document.getElementById('trade-list');
+  fetch('/api/trade_records', { cache: 'no-store' })
+    .then(r => r.json())
+    .then(d => {
+      const records = d.records || [];
+      document.getElementById('trade-count').textContent = '共 ' + records.length + ' 条';
+      if (records.length === 0) {
+        list.innerHTML = '<div class="range-empty">暂无交易记录，点击预警记录的「记录」按钮添加</div>';
+        return;
+      }
+      let html = '';
+      records.forEach(record => {
+        const profitClass = record.profit_usdt !== null ? (record.profit_usdt >= 0 ? 'color:#22c55e' : 'color:#f43f5e') : '';
+        html += '<div class="history-item">' +
+          '<div style="flex:1;">' +
+            '<div class="history-title">交易 #' + record.id + (record.closed ? ' ✅ 已平仓' : ' 🟡 持有中') + '</div>' +
+            '<div class="history-sub">开仓: $' + _fmt(record.entry_price, 2) + ' · 止盈: $' + _fmt(record.take_profit_price, 2) + ' · 止损: $' + _fmt(record.stop_loss_price, 2) + '</div>' +
+            '<div class="history-sub">仓位: $' + _fmt(record.position_size_usdt, 2) + ' USDT' + (record.profit_usdt !== null ? ' · 收益: <span style="' + profitClass + '">$' + _fmt(record.profit_usdt, 2) + '</span>' : '') + '</div>' +
+            '<div class="history-time">' + record.created_at + (record.updated_at !== record.created_at ? ' · 更新于 ' + record.updated_at : '') + '</div>' +
+            (record.notes ? '<div class="history-sub" style="color:#a5b4fc;margin-top:4px;">备注: ' + record.notes + '</div>' : '') +
+          '</div>' +
+          '<button class="btn-delete" onclick="deleteTradeRecord(' + record.id + ')">删除</button>' +
+        '</div>';
+      });
+      list.innerHTML = html;
+    })
+    .catch(e => {
+      list.innerHTML = '<div class="range-empty" style="color:#f87171;">加载失败: ' + e + '</div>';
+    });
+}
+
+function deleteOne(idx) {
+  if (!confirm('确认删除该预警记录？')) return;
+  fetch('/api/delete_alert', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ index: idx })
+  }).then(r => r.json()).then(d => {
+    if (d.success) loadHistory();
+    else alert('删除失败: ' + (d.error || '未知'));
+  }).catch(e => alert('请求失败: ' + e));
+}
+
+function deleteTradeRecord(id) {
+  if (!confirm('确认删除该交易记录？')) return;
+  fetch('/api/delete_trade_record', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: id })
+  }).then(r => r.json()).then(d => {
+    if (d.success) loadTradeRecords();
+    else alert('删除失败: ' + (d.error || '未知'));
+  }).catch(e => alert('请求失败: ' + e));
+}
+
+function clearAll() {
+  if (!confirm('确认清空全部预警历史？此操作不可恢复。')) return;
+  fetch('/api/clear_history', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' }
+  }).then(r => r.json()).then(d => {
+    if (d.success) loadHistory();
+    else alert('清空失败: ' + (d.error || '未知'));
+  }).catch(e => alert('请求失败: ' + e));
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadHistory();
+  loadTradeRecords();
+});
+</script>
+</body>
+</html>
